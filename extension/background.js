@@ -2510,33 +2510,24 @@ function pendingReturnsSpxRunner(payload) {
     const rawFileName = String(task.file_name || '').trim();
     const mediaId = String(task.media_id || '').trim() || rawFileName.replace(/^mms:\/\//i, '').trim();
 
-    // O novo fluxo de exportação pode retornar um URI interno mms:// em vez de uma URL HTTP.
-    // Esse arquivo precisa ser resolvido/baixado pelo service worker da extensão, fora do MAIN world,
-    // para evitar CORS e permitir seguir o redirecionamento para a URL assinada da Shopee.
-    if (/^mms:\/\//i.test(rawFileName)) {
+    const signedUrl = [task.download_url, task.file_url, rawFileName].find(value => {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.hostname.endsWith('.file.susercontent.com') &&
+          url.searchParams.has('sign');
+      } catch {
+        return false;
+      }
+    });
+
+    if (signedUrl || /^mms:\/\//i.test(rawFileName)) {
+      if (!signedUrl) {
+        throw new Error('A SPX retornou só o identificador MMS. Copie o link de download da exportação, cole em Link do CSV da SPX e clique em Atualizar base.');
+      }
       return {
         ok: true,
-        csvText: '',
-        externalDownload: {
-          type: 'mms',
-          mediaId
-        },
-        task: {
-          task_id: task.task_id,
-          station_id: task.station_id,
-          station_name: task.station_name,
-          user_name: task.user_name,
-          file_name: rawFileName,
-          media_id: mediaId,
-          is_mms_gray: task.is_mms_gray,
-          export_status: task.export_status,
-          ctime: task.ctime,
-          mtime: task.mtime
-        },
-        range: {
-          start: range.startText,
-          end: range.endText
-        }
+        signedUrl,
+        task: { task_id: task.task_id, file_name: rawFileName, media_id: mediaId }
       };
     }
 
@@ -2574,7 +2565,7 @@ function pendingReturnsSpxRunner(payload) {
     const csvText = await csvResponse.text();
 
     if (!csvResponse.ok) {
-      throw new Error(`Falha ao baixar CSV: HTTP ${csvResponse.status}. URL: ${downloadUrl}`);
+      throw new Error(`Falha ao baixar CSV: HTTP ${csvResponse.status}`);
     }
 
     if (!String(csvText || '').trim()) {
@@ -2608,20 +2599,6 @@ function pendingReturnsSpxRunner(payload) {
   })().catch(err => ({ ok: false, error: String(err?.message || err) }));
 }
 
-function resolvePendingReturnsMmsUrl(mediaId) {
-  const cleanMediaId = String(mediaId || '').replace(/^mms:\/\//i, '').trim();
-  if (!cleanMediaId) {
-    throw new Error('A exportação MMS não retornou media_id.');
-  }
-
-  const accountMatch = cleanMediaId.match(/^[a-z]{2}-(\d+)-/i);
-  if (!accountMatch) {
-    throw new Error(`Formato de media_id MMS não reconhecido: ${cleanMediaId}`);
-  }
-
-  return `https://mms.file.susercontent.com/api/v4/${accountMatch[1]}/mms/${encodeURIComponent(cleanMediaId)}`;
-}
-
 function getPendingReturnsDownloadFileName(response, fallback) {
   const disposition = String(response?.headers?.get('content-disposition') || '');
   const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -2648,33 +2625,42 @@ function getPendingReturnsDownloadFileName(response, fallback) {
   return fallback || 'export_onHold_order_list.csv';
 }
 
-async function downloadPendingReturnsMmsCsv(mediaId) {
-  const resolverUrl = resolvePendingReturnsMmsUrl(mediaId);
-  const response = await fetch(resolverUrl, {
-    method: 'GET',
-    redirect: 'follow',
-    credentials: 'omit'
-  });
+async function downloadPendingReturnsSignedCsv(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('Informe o link completo de download do CSV da SPX.');
+  }
+  const media = url.pathname.match(/^\/api\/v4\/\d+\/mms\/([a-zA-Z0-9_-]{1,128})$/);
+  if (url.protocol !== 'https:' || !url.hostname.endsWith('.file.susercontent.com') ||
+      url.username || url.password || url.port || !media || !url.searchParams.get('sign')) {
+    throw new Error('Informe um link assinado de download do CSV da SPX.');
+  }
+
+  let response;
+  try {
+    response = await fetch(url.href, {
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch {
+    throw new Error('Falha ao acessar o CSV da SPX. Copie um link de download novo e tente novamente.');
+  }
+  if (!response.ok) {
+    throw new Error(`Falha ao baixar CSV da SPX (HTTP ${response.status}). Copie um link de download novo e tente novamente.`);
+  }
 
   const csvText = await response.text();
-
-  if (!response.ok) {
-    throw new Error(`Falha ao baixar CSV MMS: HTTP ${response.status}. URL: ${response.url || resolverUrl}`);
+  if (!csvText.trim() || /^\s*</.test(csvText)) {
+    throw new Error('A SPX não retornou um CSV válido.');
   }
-
-  if (!String(csvText || '').trim()) {
-    throw new Error('O arquivo CSV MMS exportado está vazio.');
+  const fileName = getPendingReturnsDownloadFileName(response, 'export_onHold_order_list.csv');
+  if (!/^export_onHold_order_list.*\.csv$/i.test(fileName)) {
+    throw new Error('Use o link de um CSV de Devoluções Pendentes (export_onHold_order_list).');
   }
-
-  if (/^\s*<!doctype html/i.test(csvText) || /^\s*<html/i.test(csvText)) {
-    throw new Error(`A Shopee retornou HTML no lugar do CSV MMS. URL: ${response.url || resolverUrl}`);
-  }
-
-  return {
-    csvText,
-    downloadUrl: response.url || resolverUrl,
-    fileName: getPendingReturnsDownloadFileName(response, `${String(mediaId || '').replace(/^mms:\/\//i, '')}.csv`)
-  };
+  return { csvText, task: { task_id: media[1], file_name: fileName } };
 }
 
 async function executePendingReturnsRunnerWithRetry(tabId, payload) {
@@ -2694,16 +2680,7 @@ async function executePendingReturnsRunnerWithRetry(tabId, payload) {
         throw new Error(result?.error || 'Falha ao exportar Devoluções Pendentes na SPX.');
       }
 
-      if (result?.externalDownload?.type === 'mms') {
-        const downloaded = await downloadPendingReturnsMmsCsv(result.externalDownload.mediaId);
-        result.csvText = downloaded.csvText;
-        result.task = {
-          ...(result.task || {}),
-          file_name: downloaded.fileName || result.task?.file_name,
-          media_id: result.externalDownload.mediaId,
-          download_url: downloaded.downloadUrl
-        };
-      }
+      if (result.signedUrl) return downloadPendingReturnsSignedCsv(result.signedUrl);
 
       return result;
     } catch (err) {
@@ -2725,33 +2702,35 @@ async function findReadySpxTabForPendingReturns() {
   return candidates.find(tab => tab.status === 'complete') || candidates[0] || null;
 }
 
-function runPendingReturnsFlow() {
+function runPendingReturnsFlow(downloadLink) {
   if (pendingReturnsRun) return Promise.resolve({ skipped: true, reason: 'Já existe uma atualização em andamento.' });
-  pendingReturnsRun = processPendingReturnsFlow().finally(() => { pendingReturnsRun = null; });
+  pendingReturnsRun = processPendingReturnsFlow(downloadLink).finally(() => { pendingReturnsRun = null; });
   return pendingReturnsRun;
 }
 
-async function processPendingReturnsFlow() {
+async function processPendingReturnsFlow(downloadLink) {
   const state = await getPendingReturnsState();
   try {
     const { spxToolkitBusy } = await chrome.storage.local.get('spxToolkitBusy');
     if (spxToolkitBusy?.running) throw new Error('A extensão está ocupada. Tente novamente quando terminar.');
-    const tab = await findReadySpxTabForPendingReturns();
-    if (tab?.status !== 'complete') throw new Error('Abra uma aba da SPX com a sessão ativa.');
+    const tab = downloadLink ? null : await findReadySpxTabForPendingReturns();
+    if (!downloadLink && tab?.status !== 'complete') throw new Error('Abra uma aba da SPX com a sessão ativa.');
 
     await setPendingReturnsState({
       running: true,
-      lastStatus: 'Solicitando exportação de Devoluções Pendentes...',
+      lastStatus: downloadLink ? 'Baixando o CSV da SPX...' : 'Solicitando exportação de Devoluções Pendentes...',
       lastRunAt: Date.now()
     });
 
-    const result = await executePendingReturnsRunnerWithRetry(tab.id, {
-      lookbackDays: PENDING_RETURNS_EXPORT_LOOKBACK_DAYS,
-      pollMs: PENDING_RETURNS_EXPORT_POLL_MS,
-      maxPolls: PENDING_RETURNS_EXPORT_MAX_POLLS,
-      orderAccounts: PENDING_RETURNS_ORDER_ACCOUNTS,
-      orderAccountNames: PENDING_RETURNS_ORDER_ACCOUNT_NAMES
-    });
+    const result = downloadLink
+      ? await downloadPendingReturnsSignedCsv(downloadLink)
+      : await executePendingReturnsRunnerWithRetry(tab.id, {
+          lookbackDays: PENDING_RETURNS_EXPORT_LOOKBACK_DAYS,
+          pollMs: PENDING_RETURNS_EXPORT_POLL_MS,
+          maxPolls: PENDING_RETURNS_EXPORT_MAX_POLLS,
+          orderAccounts: PENDING_RETURNS_ORDER_ACCOUNTS,
+          orderAccountNames: PENDING_RETURNS_ORDER_ACCOUNT_NAMES
+        });
 
     await setPendingReturnsState({
       lastStatus: `Exportação ${result.task?.task_id || ''} pronta. Enviando para a planilha...`
@@ -2830,7 +2809,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'PENDING_RETURNS_RUN_NOW') {
-    runPendingReturnsFlow().then(data => sendResponse({ ok: true, data }),
+    runPendingReturnsFlow(String(msg.downloadLink || '').trim()).then(data => sendResponse({ ok: true, data }),
       error => sendResponse({ ok: false, error: error.message }));
     return true;
   }

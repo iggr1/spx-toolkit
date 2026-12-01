@@ -2585,7 +2585,8 @@ if ($('runPendingReturns')) {
       $('runPendingReturns').disabled = true;
       setPendingReturnsProgress(0, 1, 'Solicitando exportação de Devoluções Pendentes...');
 
-      const result = await runtimeMessage({ type: 'PENDING_RETURNS_RUN_NOW' });
+      const link = $('pendingReturnsDownloadLink');
+      const result = await runtimeMessage({ type: 'PENDING_RETURNS_RUN_NOW', downloadLink: link.value.trim() });
       await refreshPendingReturnsState();
 
       if (result && result.skipped) {
@@ -2593,6 +2594,7 @@ if ($('runPendingReturns')) {
       } else if (result && result.ok === false) {
         toast(result.error || 'Erro na automação de Devoluções Pendentes.');
       } else {
+        link.value = '';
         toast(`${result.orders} linha(s) anexada(s).`);
       }
     } catch (e) {
