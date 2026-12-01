@@ -50,3 +50,7 @@ A aba **Auto Tarefas** inclui a automação `Relatório Parcel Sweeper`, executa
 
 O arquivo `extension/Code_Conferencia_Automacoes.gs` precisa estar publicado no mesmo Web App do Apps Script usado pela automação de Conferência. Depois de substituir o código no Apps Script, atualize a implantação do Web App. Mantendo a mesma implantação, a URL usada pela extensão continua a mesma.
 
+
+## Devoluções Pendentes
+
+O botão na planilha solicita uma exportação do Toolkit e o resultado é anexado ao histórico. Veja a [configuração do Apps Script e do Toolkit](apps-script/README.md).
