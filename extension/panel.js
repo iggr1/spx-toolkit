@@ -1983,10 +1983,10 @@ function renderAvariasAutoState(state) {
 
   if ($('avariasAutoStatus')) {
     const base = runningAuto
-      ? 'Exportação em andamento'
-      : enabled && lastPendingReturnsState.endpoint
-        ? 'Monitoramento ativo'
-        : 'Monitoramento inativo';
+      ? 'Auto rodando agora...'
+      : enabled
+        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
+        : 'Auto desativado';
     const last = lastAvariasAutoState.lastStatus ? ` • ${lastAvariasAutoState.lastStatus}` : '';
     $('avariasAutoStatus').textContent = base + last;
   }
@@ -2078,10 +2078,10 @@ function renderAuditAutoState(state) {
 
   if ($('auditAutoStatus')) {
     const base = runningAuto
-      ? 'Exportação em andamento'
-      : enabled && lastPendingReturnsState.endpoint
-        ? 'Monitoramento ativo'
-        : 'Monitoramento inativo';
+      ? 'Auto rodando agora...'
+      : enabled
+        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
+        : 'Auto desativado';
     const last = lastAuditAutoState.lastStatus ? ` • ${lastAuditAutoState.lastStatus}` : '';
     $('auditAutoStatus').textContent = base + last;
   }
@@ -2242,10 +2242,10 @@ function renderAssignmentAutoState(state) {
 
   if ($('assignmentAutoStatus')) {
     const base = runningAuto
-      ? 'Exportação em andamento'
-      : enabled && lastPendingReturnsState.endpoint
-        ? 'Monitoramento ativo'
-        : 'Monitoramento inativo';
+      ? 'Auto rodando agora...'
+      : enabled
+        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
+        : 'Auto desativado';
     const last = lastAssignmentAutoState.lastStatus ? ` • ${lastAssignmentAutoState.lastStatus}` : '';
     $('assignmentAutoStatus').textContent = base + last;
   }
@@ -2391,10 +2391,10 @@ function renderParcelSweeperState(state) {
 
   if ($('parcelSweeperStatus')) {
     const base = runningAuto
-      ? 'Exportação em andamento'
-      : enabled && lastPendingReturnsState.endpoint
-        ? 'Monitoramento ativo'
-        : 'Monitoramento inativo';
+      ? 'Auto rodando agora...'
+      : enabled
+        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
+        : 'Auto desativado';
     const last = lastParcelSweeperState.lastStatus ? ` • ${lastParcelSweeperState.lastStatus}` : '';
     $('parcelSweeperStatus').textContent = base + last;
   }
@@ -2498,7 +2498,6 @@ resetParcelSweeperUi();
 startParcelSweeperCounter();
 
 
-let pendingReturnsTimer = null;
 let lastPendingReturnsState = null;
 let lastPendingReturnsHeaders = [];
 let lastPendingReturnsRows = [];
@@ -2529,7 +2528,6 @@ function resetPendingReturnsUi() {
 
 function renderPendingReturnsState(state) {
   lastPendingReturnsState = state || lastPendingReturnsState || {};
-  const enabled = lastPendingReturnsState.enabled !== false;
   const runningAuto = !!lastPendingReturnsState.running;
 
   lastPendingReturnsHeaders = Array.isArray(lastPendingReturnsState.lastHeaders)
@@ -2540,28 +2538,12 @@ function renderPendingReturnsState(state) {
     ? lastPendingReturnsState.lastRows
     : lastPendingReturnsRows;
 
-  if ($('pendingReturnsAutoEnabled')) $('pendingReturnsAutoEnabled').checked = enabled;
-  const endpointInput = $('pendingReturnsEndpoint');
-  if (endpointInput && !endpointInput.dataset.initialized) {
-    endpointInput.value ||= lastPendingReturnsState.endpoint || '';
-    endpointInput.dataset.initialized = 'true';
-  }
   if ($('pendingReturnsOrders')) $('pendingReturnsOrders').textContent = String(lastPendingReturnsState.lastOrders || 0);
   if ($('pendingReturnsTaskId')) $('pendingReturnsTaskId').textContent = String(lastPendingReturnsState.lastTaskId || '-');
   if ($('pendingReturnsErrors')) $('pendingReturnsErrors').textContent = String(lastPendingReturnsState.lastErrors || 0);
 
   if ($('pendingReturnsStatus')) {
-    const base = runningAuto
-      ? 'Exportação em andamento'
-      : enabled && lastPendingReturnsState.endpoint
-        ? 'Monitoramento ativo'
-        : 'Monitoramento inativo';
-
-    const last = lastPendingReturnsState.lastStatus
-      ? ` • ${lastPendingReturnsState.lastStatus}`
-      : '';
-
-    $('pendingReturnsStatus').textContent = base + last;
+    $('pendingReturnsStatus').textContent = lastPendingReturnsState.lastStatus || 'Aguardando atualização.';
   }
 
   renderTable(
@@ -2586,60 +2568,16 @@ async function refreshPendingReturnsState() {
     renderPendingReturnsState(state);
   } catch (e) {
     if ($('pendingReturnsStatus')) {
-      $('pendingReturnsStatus').textContent = 'Erro no auto: ' + e.message;
+      $('pendingReturnsStatus').textContent = 'Erro na atualização: ' + e.message;
     }
   }
 }
 
-function startPendingReturnsCounter() {
-  if (pendingReturnsTimer) clearInterval(pendingReturnsTimer);
-
-  pendingReturnsTimer = setInterval(refreshPendingReturnsState, 1000);
-
-  refreshPendingReturnsState();
-}
-
-if ($('savePendingReturnsConfig')) {
-  $('savePendingReturnsConfig').addEventListener('click', async () => {
-    const button = $('savePendingReturnsConfig');
-    button.disabled = true;
-    try {
-      const state = await runtimeMessage({
-        type: 'PENDING_RETURNS_CONFIGURE',
-        endpoint: $('pendingReturnsEndpoint').value,
-        token: $('pendingReturnsToken').value
-      });
-      $('pendingReturnsEndpoint').value = state.endpoint;
-      $('pendingReturnsToken').value = '';
-      renderPendingReturnsState(state);
-      toast('Conexão salva.');
-    } catch (error) {
-      toast(error.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
-}
-
-if ($('pendingReturnsAutoEnabled')) {
-  $('pendingReturnsAutoEnabled').addEventListener('change', async () => {
-    try {
-      const enabled = $('pendingReturnsAutoEnabled').checked;
-      const state = await runtimeMessage({
-        type: 'PENDING_RETURNS_SET_ENABLED',
-        enabled
-      });
-
-      renderPendingReturnsState(state);
-      toast(enabled
-        ? 'Automação de Devoluções Pendentes ativada.'
-        : 'Automação de Devoluções Pendentes desativada.');
-    } catch (e) {
-      toast(e.message);
-      refreshPendingReturnsState();
-    }
-  });
-}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.spxPendingReturnsState?.newValue) {
+    renderPendingReturnsState(changes.spxPendingReturnsState.newValue);
+  }
+});
 
 if ($('runPendingReturns')) {
   $('runPendingReturns').addEventListener('click', async () => {
@@ -2655,15 +2593,13 @@ if ($('runPendingReturns')) {
       } else if (result && result.ok === false) {
         toast(result.error || 'Erro na automação de Devoluções Pendentes.');
       } else {
-        toast('Devoluções Pendentes atualizadas.');
+        toast(`${result.orders} linha(s) anexada(s).`);
       }
     } catch (e) {
       toast(e.message);
       refreshPendingReturnsState();
     } finally {
-      setTimeout(() => {
-        if ($('runPendingReturns')) $('runPendingReturns').disabled = false;
-      }, 1200);
+      $('runPendingReturns').disabled = false;
     }
   });
 }
@@ -2700,7 +2636,7 @@ if ($('downloadPendingReturns')) {
 }
 
 resetPendingReturnsUi();
-startPendingReturnsCounter();
+refreshPendingReturnsState();
 
 
 let packageLabelTemplates = [];

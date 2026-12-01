@@ -399,23 +399,13 @@
               <h2>Devoluções Pendentes</h2>
               <p>Exporta os pedidos pendentes de recebimento e anexa as linhas à planilha.</p>
             </div>
-            <span class="autoTaskPill">Sob solicitação</span>
+            <span class="autoTaskPill">Manual</span>
           </div>
           <section class="autoTaskGrid">
             <aside class="card controls">
-              <label>Atualização automática</label>
-              <label for="pendingReturnsEndpoint">URL do Web App</label>
-              <input id="pendingReturnsEndpoint" type="url" placeholder="https://script.google.com/macros/s/…/exec">
-              <label for="pendingReturnsToken">Token</label>
-              <input id="pendingReturnsToken" type="password" autocomplete="off">
-              <button id="savePendingReturnsConfig" class="secondary">Salvar conexão</button>
-              <label class="checkLine">
-                <input type="checkbox" id="pendingReturnsAutoEnabled" checked>
-                Consultar solicitações a cada 30 segundos
-              </label>
-              <div id="pendingReturnsStatus" class="autoStatus">Aguardando configuração</div>
+              <div id="pendingReturnsStatus" class="autoStatus">Aguardando atualização.</div>
               <div class="row">
-                <button id="runPendingReturns" class="primary">Exportar e enviar</button>
+                <button id="runPendingReturns" class="primary">Atualizar base</button>
                 <button id="clearPendingReturns" class="secondary">Limpar</button>
               </div>
               <div class="row">

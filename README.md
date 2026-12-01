@@ -53,4 +53,4 @@ O arquivo `extension/Code_Conferencia_Automacoes.gs` precisa estar publicado no 
 
 ## Devoluções Pendentes
 
-O botão na planilha solicita uma exportação do Toolkit e o resultado é anexado ao histórico. Veja a [configuração do Apps Script e do Toolkit](apps-script/README.md).
+O botão Atualizar base no Toolkit exporta as devoluções pendentes e anexa o resultado ao histórico. Veja a [configuração do Apps Script e do Toolkit](apps-script/README.md).

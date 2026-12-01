@@ -1229,9 +1229,8 @@ async function getAssignmentAutoState() {
   const state = obj.spxAssignmentAutoState || {};
   return {
     enabled: state.enabled !== false,
-    endpoint,
     running: !!state.running,
-    lastStatus: endpoint ? state.lastStatus || 'Aguardando solicitação.' : 'Configure o Web App.',
+    lastStatus: state.lastStatus || 'Automação ativa.',
     lastRunAt: Number(state.lastRunAt || 0),
     nextRunAt: Number(state.nextRunAt || 0),
     lastTasks: Number(state.lastTasks || 0),
@@ -2267,8 +2266,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 
-const PENDING_RETURNS_ALARM_NAME = 'spx-toolkit-pending-returns-auto-run';
-const PENDING_RETURNS_INTERVAL_MINUTES = 0.5;
+const PENDING_RETURNS_WEB_APP = 'https://script.google.com/a/macros/shopee.com/s/AKfycbzKB0qAKCP3cloWgsiSsHY4kKhEggQvcZ6I-RBN-ITYrE5kE7rvnPQxTQqSPXj9RwS5/exec';
 let pendingReturnsRun = null;
 const PENDING_RETURNS_MAX_RUNNING_MS = 7 * 60 * 1000;
 const PENDING_RETURNS_EXPORT_LOOKBACK_DAYS = 30;
@@ -2286,13 +2284,10 @@ function isPendingReturnsRunStale(state) {
 async function getPendingReturnsState() {
   const obj = await chrome.storage.local.get(['spxPendingReturnsState']);
   const state = obj.spxPendingReturnsState || {};
-  const { endpoint } = await getPendingReturnsConfig();
 
   return {
-    enabled: state.enabled !== false,
-    endpoint,
     running: !!state.running,
-    lastStatus: endpoint ? state.lastStatus || 'Aguardando solicitação.' : 'Configure o Web App.',
+    lastStatus: state.lastStatus || 'Aguardando atualização.',
     lastRunAt: Number(state.lastRunAt || 0),
     lastOrders: Number(state.lastOrders || 0),
     lastTaskId: String(state.lastTaskId || ''),
@@ -2308,36 +2303,6 @@ async function setPendingReturnsState(patch) {
   const next = { ...current, ...(patch || {}) };
   await chrome.storage.local.set({ spxPendingReturnsState: next });
   return next;
-}
-
-async function getPendingReturnsConfig() {
-  const { spxPendingReturnsConfig } = await chrome.storage.local.get('spxPendingReturnsConfig');
-  return spxPendingReturnsConfig || { endpoint: '', token: '' };
-}
-
-async function ensurePendingReturnsAlarm() {
-  const state = await getPendingReturnsState();
-  if (!state.enabled || !state.endpoint) {
-    await chrome.alarms.clear(PENDING_RETURNS_ALARM_NAME);
-    return;
-  }
-
-  const alarm = await chrome.alarms.get(PENDING_RETURNS_ALARM_NAME);
-  if (alarm?.periodInMinutes !== PENDING_RETURNS_INTERVAL_MINUTES) {
-    await chrome.alarms.create(PENDING_RETURNS_ALARM_NAME, { periodInMinutes: PENDING_RETURNS_INTERVAL_MINUTES });
-  }
-}
-
-async function pendingReturnsRequest(config, action, payload = {}) {
-  const response = await requestJson(config.endpoint, {
-    method: 'POST',
-    credentials: 'omit',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...payload, action, token: config.token }),
-    timeoutMs: action === 'append' ? 120000 : 15000
-  });
-  if (response?.ok !== true) throw new Error(response?.error || 'Resposta inválida do Web App.');
-  return response;
 }
 
 function parsePendingReturnsCsv(csvText) {
@@ -2760,30 +2725,20 @@ async function findReadySpxTabForPendingReturns() {
   return candidates.find(tab => tab.status === 'complete') || candidates[0] || null;
 }
 
-function runPendingReturnsFlow(manual = false) {
-  if (pendingReturnsRun) return Promise.resolve({ skipped: true, reason: 'Automação já está consultando ou rodando.' });
-  pendingReturnsRun = processPendingReturnsFlow(manual).finally(() => { pendingReturnsRun = null; });
+function runPendingReturnsFlow() {
+  if (pendingReturnsRun) return Promise.resolve({ skipped: true, reason: 'Já existe uma atualização em andamento.' });
+  pendingReturnsRun = processPendingReturnsFlow().finally(() => { pendingReturnsRun = null; });
   return pendingReturnsRun;
 }
 
-async function processPendingReturnsFlow(manual) {
-  const config = await getPendingReturnsConfig();
+async function processPendingReturnsFlow() {
   const state = await getPendingReturnsState();
-  if (!config.endpoint || !config.token) return { skipped: true, reason: 'Configure o Web App e o token.' };
-  if (!manual && !state.enabled) return { skipped: true, reason: 'Monitoramento desativado.' };
-
-  let marker;
   try {
-    if (manual) await pendingReturnsRequest(config, 'enqueue');
     const { spxToolkitBusy } = await chrome.storage.local.get('spxToolkitBusy');
+    if (spxToolkitBusy?.running) throw new Error('A extensão está ocupada. Tente novamente quando terminar.');
     const tab = await findReadySpxTabForPendingReturns();
-    if (spxToolkitBusy?.running || tab?.status !== 'complete') {
-      const reason = spxToolkitBusy?.running ? 'A extensão está ocupada.' : 'Abra uma aba da SPX com a sessão ativa.';
-      return { skipped: true, reason: manual ? 'Solicitação registrada. ' + reason : reason };
-    }
+    if (tab?.status !== 'complete') throw new Error('Abra uma aba da SPX com a sessão ativa.');
 
-    ({ request: marker } = await pendingReturnsRequest(config, 'claim'));
-    if (!marker) return { skipped: true, reason: 'Nenhuma solicitação disponível.' };
     await setPendingReturnsState({
       running: true,
       lastStatus: 'Solicitando exportação de Devoluções Pendentes...',
@@ -2803,13 +2758,28 @@ async function processPendingReturnsFlow(manual) {
     });
 
     const parsed = parsePendingReturnsCsv(result.csvText);
-    const { inserted: orders } = await pendingReturnsRequest(config, 'append', {
-      ...marker,
-      headers: parsed.headers,
-      rows: parsed.rows
-    });
-
     const taskId = String(result.task?.task_id || '');
+    const response = await requestJson(PENDING_RETURNS_WEB_APP, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'appendPendingReturns',
+        taskId,
+        headers: parsed.headers,
+        rows: parsed.rows
+      }),
+      timeoutMs: 120000
+    }).catch(error => {
+      if (/^\s*</.test(error.message) || /^HTTP (401|403)\b/.test(error.message)) {
+        throw new Error('O Web App não aceitou a sessão. Abra a URL no Chrome com a conta Shopee e confirme o acesso.');
+      }
+      throw error;
+    });
+    if (response?.ok !== true || !Number.isSafeInteger(response.inserted)) {
+      throw new Error(response?.error || 'O Web App não confirmou quantas linhas foram anexadas.');
+    }
+    const orders = response.inserted;
+
     const fileName = String(result.task?.file_name || '');
 
     await setPendingReturnsState({
@@ -2830,7 +2800,6 @@ async function processPendingReturnsFlow(manual) {
       fileName
     };
   } catch (err) {
-    if (marker) await pendingReturnsRequest(config, 'retry', marker).catch(() => {});
     await setPendingReturnsState({
       running: false,
       lastStatus: 'Erro: ' + String(err?.message || err),
@@ -2842,17 +2811,7 @@ async function processPendingReturnsFlow(manual) {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  ensurePendingReturnsAlarm().catch(() => {});
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  ensurePendingReturnsAlarm().catch(() => {});
-});
-
-chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === PENDING_RETURNS_ALARM_NAME) {
-    runPendingReturnsFlow().catch(console.error);
-  }
+  chrome.alarms.clear('spx-toolkit-pending-returns-auto-run').catch(console.error);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -2870,36 +2829,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  if (msg.type === 'PENDING_RETURNS_CONFIGURE') {
-    (async () => {
-      const endpoint = String(msg.endpoint || '').trim();
-      const token = String(msg.token || '').trim();
-      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint) || !token) {
-        throw new Error('Informe uma URL /exec do Apps Script e o token.');
-      }
-
-      await pendingReturnsRequest({ endpoint, token }, 'ping');
-      await chrome.storage.local.set({ spxPendingReturnsConfig: { endpoint, token } });
-      const state = await setPendingReturnsState({ lastStatus: 'Aguardando solicitação.' });
-      await ensurePendingReturnsAlarm();
-      return state;
-    })().then(data => sendResponse({ ok: true, data }),
-      error => sendResponse({ ok: false, error: error.message }));
-    return true;
-  }
-
-  if (msg.type === 'PENDING_RETURNS_SET_ENABLED') {
-    (async () => {
-      const state = await setPendingReturnsState({ enabled: !!msg.enabled });
-      await ensurePendingReturnsAlarm();
-      return state;
-    })().then(data => sendResponse({ ok: true, data }),
-      error => sendResponse({ ok: false, error: error.message }));
-    return true;
-  }
-
   if (msg.type === 'PENDING_RETURNS_RUN_NOW') {
-    runPendingReturnsFlow(true).then(data => sendResponse({ ok: true, data }),
+    runPendingReturnsFlow().then(data => sendResponse({ ok: true, data }),
       error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
