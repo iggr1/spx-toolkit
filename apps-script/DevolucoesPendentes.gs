@@ -1,100 +1,31 @@
 const DEVOLUCOES_DESTINO = '1leMzHlVk5vF6fVaGCOoTc8uwa-_SeuVVrXbLls4zOQw';
 const DEVOLUCOES_ABA = 'Importar SPX (Detalhes de ocorrências)';
-const DEVOLUCOES_MARCACAO = 'PENDING_RETURNS_REQUEST';
 const DEVOLUCOES_RECIBO = 'SPX_PENDING_RETURNS_LAST_APPEND';
-const DEVOLUCOES_PRAZO_MS = 10 * 60 * 1000;
-
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Devoluções Pendentes')
-    .addItem('Abrir atualização', 'abrirAtualizacaoDevolucoes').addToUi();
-}
-
-function abrirAtualizacaoDevolucoes() {
-  SpreadsheetApp.getUi().showSidebar(HtmlService.createHtmlOutput(`
-    <style>body{font:14px Arial;padding:16px}button{padding:9px 14px}</style>
-    <p>Atualizar base de devoluções pendentes</p>
-    <button id="atualizar">Atualizar base</button>
-    <p id="status" role="status"></p>
-    <script>
-      const button = document.getElementById('atualizar');
-      const status = document.getElementById('status');
-      button.onclick = () => {
-        button.disabled = true;
-        status.textContent = 'Registrando a solicitação…';
-        google.script.run.withSuccessHandler(result => {
-          status.textContent = result.created ? 'Solicitação registrada. Aguardando o Toolkit.' :
-            'Já existe uma solicitação em andamento.';
-          button.disabled = false;
-        }).withFailureHandler(error => {
-          status.textContent = error.message;
-          button.disabled = false;
-        }).marcarAtualizacaoDevolucoes();
-      };
-    </script>
-  `).setTitle('Devoluções Pendentes'));
-}
-
-function marcarAtualizacaoDevolucoes() {
-  return comFilaDevolucoes_((props, request) => enfileirarDevolucoes_(props, request));
-}
 
 function doPost(e) {
   try {
-    const data = JSON.parse(e.postData.contents);
-    const secret = PropertiesService.getScriptProperties().getProperty('PENDING_RETURNS_TOKEN');
-    if (!secret || data.token !== secret) throw new Error('Credencial inválida.');
-
-    if (data.action === 'ping') return respostaDevolucoes_({ ok: true });
-
-    const result = comFilaDevolucoes_((props, request) => {
-      if (data.action === 'enqueue') return enfileirarDevolucoes_(props, request);
-      if (data.action === 'claim') {
-        if (!request || request.done || request.expiresAt > Date.now()) return { request: null };
-        request.lease = Utilities.getUuid();
-        request.expiresAt = Date.now() + DEVOLUCOES_PRAZO_MS;
-        props.setProperty(DEVOLUCOES_MARCACAO, JSON.stringify(request));
-        return { request: { id: request.id, lease: request.lease } };
-      }
-      if (!request || request.id !== data.id || request.lease !== data.lease) {
-        throw new Error('A solicitação pertence a outra execução.');
-      }
-      if (data.action === 'retry') {
-        if (!request.done) {
-          request.lease = '';
-          request.expiresAt = Date.now() + 30000;
-          props.setProperty(DEVOLUCOES_MARCACAO, JSON.stringify(request));
-        }
-        return {};
-      }
-      if (data.action !== 'append') throw new Error('Ação inválida.');
-      if (request.done) return { inserted: request.inserted };
-
-      const inserted = anexarDevolucoes_(request.id, data.headers, data.rows);
-      props.setProperty(DEVOLUCOES_MARCACAO, JSON.stringify({ ...request, done: true, inserted }));
-      return { inserted };
-    });
-
-    return respostaDevolucoes_({ ok: true, ...result });
+    const payload = JSON.parse(e.postData.contents);
+    return respostaDevolucoes_(receberDevolucoesPendentes_(payload));
   } catch (error) {
     return respostaDevolucoes_({ ok: false, error: String(error.message || error) });
   }
 }
 
-function comFilaDevolucoes_(action) {
+function receberDevolucoesPendentes_(payload) {
+  const email = Session.getActiveUser().getEmail().toLowerCase();
+  if (!email.endsWith('@shopee.com')) throw new Error('Use uma conta Google da Shopee.');
+  if (payload?.action !== 'appendPendingReturns') throw new Error('Ação inválida.');
+  const taskId = String(payload.taskId || '');
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(taskId)) throw new Error('ID da exportação inválido.');
+
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const props = PropertiesService.getScriptProperties();
-    return action(props, JSON.parse(props.getProperty(DEVOLUCOES_MARCACAO) || 'null'));
+    const inserted = anexarDevolucoes_(taskId, payload.headers, payload.rows);
+    return { ok: true, inserted };
   } finally {
     lock.releaseLock();
   }
-}
-
-function enfileirarDevolucoes_(props, request) {
-  if (request && !request.done) return { created: false };
-  props.setProperty(DEVOLUCOES_MARCACAO, JSON.stringify({ id: Utilities.getUuid(), expiresAt: 0 }));
-  return { created: true };
 }
 
 function anexarDevolucoes_(id, headers, rows) {

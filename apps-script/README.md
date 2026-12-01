@@ -1,9 +1,12 @@
 # Devoluções Pendentes
 
-1. Na planilha que terá o botão, abra **Extensões → Apps Script** e cole [DevolucoesPendentes.gs](DevolucoesPendentes.gs). Se o projeto já tem `onOpen` ou `doPost`, integre os respectivos pontos de entrada antes de implantar.
-2. Em **Serviços**, adicione **Google Sheets API**. A conta que implanta precisa ter permissão de edição na aba de destino. Em **Configurações do projeto → Propriedades do script**, crie `PENDING_RETURNS_TOKEN` com um segredo aleatório exclusivo.
-3. Implante como **Aplicativo da Web**, executando como a conta implantadora e com acesso **Qualquer pessoa**, se a organização permitir. O Toolkit autentica cada chamada com o token. Compartilhe a URL `/exec` e o token apenas com os operadores que configurarão o Toolkit.
-4. No Toolkit, em **Auto Tarefas → Devoluções Pendentes**, preencha URL e token e clique em **Salvar conexão**. Habilite o monitoramento e deixe o Chrome aberto com uma aba da SPX logada. O intervalo de 30 segundos requer Chrome 120 ou mais recente, usa o agendador do navegador e pode atrasar se o navegador ou o computador estiver suspenso.
-5. Reabra a planilha de controle e use **Devoluções Pendentes → Abrir atualização → Atualizar base**. O botão registra uma solicitação por vez. O Toolkit indica o resultado da exportação no painel.
+**Auto Tarefas → Devoluções Pendentes → Atualizar base** exporta os pedidos usando uma aba logada na SPX e envia os dados ao Web App já configurado. O resultado é anexado à aba **Importar SPX (Detalhes de ocorrências)**.
 
-A aba **Importar SPX (Detalhes de ocorrências)** recebe as linhas ao final. Em uma aba vazia, a primeira solicitação grava o cabeçalho do CSV. Em uma aba preenchida, a linha 1 precisa conter uma coluna para cada cabeçalho do CSV. A comparação ignora espaços nas bordas e diferenças entre maiúsculas e minúsculas. As colunas podem estar em outra ordem. Solicitações novas podem anexar novamente pedidos já presentes no histórico. Repetir a mesma solicitação após uma falha de comunicação mantém apenas uma gravação daquele lote.
+## Atualizar o Web App existente
+
+1. Cole [DevolucoesPendentes.gs](DevolucoesPendentes.gs) no projeto Apps Script da implantação informada. Se já houver um `doPost` para outras tarefas, preserve-o e encaminhe a ação `appendPendingReturns` para `respostaDevolucoes_(receberDevolucoesPendentes_(payload))` dentro do tratamento de erros existente. Mantenha apenas uma função `doPost` no projeto.
+2. Em **Serviços**, adicione **Google Sheets API**.
+3. Em **Implantar → Gerenciar implantações**, edite a implantação existente e selecione **Nova versão** para manter a URL `/exec`. Configure o acesso para contas da Shopee. Use **Executar como o usuário que acessa** para que cada operador escreva com as próprias permissões. O operador precisa acessar o Web App com a conta Shopee, autorizar o script e ter permissão de edição no destino.
+4. Com a versão atualizada do Toolkit e uma aba da SPX logada, clique em **Atualizar base**.
+
+A linha 1 da aba de destino deve ter uma coluna para cada cabeçalho do CSV. A ordem pode variar. Em uma aba vazia, o primeiro envio inclui o cabeçalho.
