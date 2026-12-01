@@ -2498,6 +2498,8 @@ resetParcelSweeperUi();
 startParcelSweeperCounter();
 
 
+const PENDING_RETURNS_INTERVAL_MS = 60 * 60 * 1000;
+let pendingReturnsTimer = null;
 let lastPendingReturnsState = null;
 let lastPendingReturnsHeaders = [];
 let lastPendingReturnsRows = [];
@@ -2528,7 +2530,10 @@ function resetPendingReturnsUi() {
 
 function renderPendingReturnsState(state) {
   lastPendingReturnsState = state || lastPendingReturnsState || {};
+  const enabled = lastPendingReturnsState.enabled !== false;
   const runningAuto = !!lastPendingReturnsState.running;
+  const nextRunAt = Number(lastPendingReturnsState.nextRunAt || 0);
+  const left = nextRunAt ? nextRunAt - Date.now() : PENDING_RETURNS_INTERVAL_MS;
 
   lastPendingReturnsHeaders = Array.isArray(lastPendingReturnsState.lastHeaders)
     ? lastPendingReturnsState.lastHeaders
@@ -2538,12 +2543,23 @@ function renderPendingReturnsState(state) {
     ? lastPendingReturnsState.lastRows
     : lastPendingReturnsRows;
 
+  if ($('pendingReturnsAutoEnabled')) $('pendingReturnsAutoEnabled').checked = enabled;
   if ($('pendingReturnsOrders')) $('pendingReturnsOrders').textContent = String(lastPendingReturnsState.lastOrders || 0);
   if ($('pendingReturnsTaskId')) $('pendingReturnsTaskId').textContent = String(lastPendingReturnsState.lastTaskId || '-');
   if ($('pendingReturnsErrors')) $('pendingReturnsErrors').textContent = String(lastPendingReturnsState.lastErrors || 0);
 
   if ($('pendingReturnsStatus')) {
-    $('pendingReturnsStatus').textContent = lastPendingReturnsState.lastStatus || 'Aguardando atualização.';
+    const base = runningAuto
+      ? 'Auto rodando agora...'
+      : enabled
+        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
+        : 'Auto desativado';
+
+    const last = lastPendingReturnsState.lastStatus
+      ? ` • ${lastPendingReturnsState.lastStatus}`
+      : '';
+
+    $('pendingReturnsStatus').textContent = base + last;
   }
 
   renderTable(
@@ -2568,16 +2584,41 @@ async function refreshPendingReturnsState() {
     renderPendingReturnsState(state);
   } catch (e) {
     if ($('pendingReturnsStatus')) {
-      $('pendingReturnsStatus').textContent = 'Erro na atualização: ' + e.message;
+      $('pendingReturnsStatus').textContent = 'Erro no auto: ' + e.message;
     }
   }
 }
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.spxPendingReturnsState?.newValue) {
-    renderPendingReturnsState(changes.spxPendingReturnsState.newValue);
-  }
-});
+function startPendingReturnsCounter() {
+  if (pendingReturnsTimer) clearInterval(pendingReturnsTimer);
+
+  pendingReturnsTimer = setInterval(() => {
+    if (lastPendingReturnsState) renderPendingReturnsState(lastPendingReturnsState);
+    refreshPendingReturnsState();
+  }, 1000);
+
+  refreshPendingReturnsState();
+}
+
+if ($('pendingReturnsAutoEnabled')) {
+  $('pendingReturnsAutoEnabled').addEventListener('change', async () => {
+    try {
+      const enabled = $('pendingReturnsAutoEnabled').checked;
+      const state = await runtimeMessage({
+        type: 'PENDING_RETURNS_SET_ENABLED',
+        enabled
+      });
+
+      renderPendingReturnsState(state);
+      toast(enabled
+        ? 'Automação de Devoluções Pendentes ativada.'
+        : 'Automação de Devoluções Pendentes desativada.');
+    } catch (e) {
+      toast(e.message);
+      refreshPendingReturnsState();
+    }
+  });
+}
 
 if ($('runPendingReturns')) {
   $('runPendingReturns').addEventListener('click', async () => {
@@ -2585,8 +2626,7 @@ if ($('runPendingReturns')) {
       $('runPendingReturns').disabled = true;
       setPendingReturnsProgress(0, 1, 'Solicitando exportação de Devoluções Pendentes...');
 
-      const link = $('pendingReturnsDownloadLink');
-      const result = await runtimeMessage({ type: 'PENDING_RETURNS_RUN_NOW', downloadLink: link.value.trim() });
+      const result = await runtimeMessage({ type: 'PENDING_RETURNS_RUN_NOW' });
       await refreshPendingReturnsState();
 
       if (result && result.skipped) {
@@ -2594,14 +2634,15 @@ if ($('runPendingReturns')) {
       } else if (result && result.ok === false) {
         toast(result.error || 'Erro na automação de Devoluções Pendentes.');
       } else {
-        link.value = '';
-        toast(`${result.orders} linha(s) anexada(s).`);
+        toast('Devoluções Pendentes atualizadas.');
       }
     } catch (e) {
       toast(e.message);
       refreshPendingReturnsState();
     } finally {
-      $('runPendingReturns').disabled = false;
+      setTimeout(() => {
+        if ($('runPendingReturns')) $('runPendingReturns').disabled = false;
+      }, 1200);
     }
   });
 }
@@ -2638,7 +2679,7 @@ if ($('downloadPendingReturns')) {
 }
 
 resetPendingReturnsUi();
-refreshPendingReturnsState();
+startPendingReturnsCounter();
 
 
 let packageLabelTemplates = [];

@@ -397,18 +397,21 @@
           <div class="autoTaskHeader">
             <div>
               <h2>Devoluções Pendentes</h2>
-              <p>Exporta os pedidos pendentes de recebimento e anexa as linhas à planilha.</p>
+              <p>Exporta a lista atual de pedidos pendentes de recebimento e substitui a base na planilha.</p>
             </div>
-            <span class="autoTaskPill">Manual</span>
+            <span class="autoTaskPill">A cada 1 hora</span>
           </div>
           <section class="autoTaskGrid">
             <aside class="card controls">
-              <div id="pendingReturnsStatus" class="autoStatus">Aguardando atualização.</div>
-              <label for="pendingReturnsDownloadLink">Link do CSV da SPX (opcional)</label>
-              <input id="pendingReturnsDownloadLink" type="url" autocomplete="off"
-                placeholder="Cole o link de download se a SPX retornar só o ID MMS">
+              <label>Atualização automática</label>
+              <div class="hint">Solicita a exportação na SPX, aguarda o arquivo ficar disponível, baixa o CSV e substitui integralmente a aba Devoluções Pendentes.</div>
+              <label class="checkLine">
+                <input type="checkbox" id="pendingReturnsAutoEnabled" checked>
+                Rodar automaticamente a cada 1 hora
+              </label>
+              <div id="pendingReturnsStatus" class="autoStatus">Auto ativo • próxima execução em 01:00:00</div>
               <div class="row">
-                <button id="runPendingReturns" class="primary">Atualizar base</button>
+                <button id="runPendingReturns" class="primary">Exportar e enviar</button>
                 <button id="clearPendingReturns" class="secondary">Limpar</button>
               </div>
               <div class="row">
