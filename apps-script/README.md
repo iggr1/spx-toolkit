@@ -1,0 +1,9 @@
+# Devoluções Pendentes
+
+1. Na planilha que terá o botão, abra **Extensões → Apps Script** e cole [DevolucoesPendentes.gs](DevolucoesPendentes.gs). Se o projeto já tem `onOpen` ou `doPost`, integre os respectivos pontos de entrada antes de implantar.
+2. Em **Serviços**, adicione **Google Sheets API**. A conta que implanta precisa ter permissão de edição na aba de destino. Em **Configurações do projeto → Propriedades do script**, crie `PENDING_RETURNS_TOKEN` com um segredo aleatório exclusivo.
+3. Implante como **Aplicativo da Web**, executando como a conta implantadora e com acesso **Qualquer pessoa**, se a organização permitir. O Toolkit autentica cada chamada com o token. Compartilhe a URL `/exec` e o token apenas com os operadores que configurarão o Toolkit.
+4. No Toolkit, em **Auto Tarefas → Devoluções Pendentes**, preencha URL e token e clique em **Salvar conexão**. Habilite o monitoramento e deixe o Chrome aberto com uma aba da SPX logada. O intervalo de 30 segundos requer Chrome 120 ou mais recente, usa o agendador do navegador e pode atrasar se o navegador ou o computador estiver suspenso.
+5. Reabra a planilha de controle e use **Devoluções Pendentes → Abrir atualização → Atualizar base**. O botão registra uma solicitação por vez. O Toolkit indica o resultado da exportação no painel.
+
+A aba **Importar SPX (Detalhes de ocorrências)** recebe as linhas ao final. Em uma aba vazia, a primeira solicitação grava o cabeçalho do CSV. Em uma aba preenchida, a linha 1 precisa conter uma coluna para cada cabeçalho do CSV. A comparação ignora espaços nas bordas e diferenças entre maiúsculas e minúsculas. As colunas podem estar em outra ordem. Solicitações novas podem anexar novamente pedidos já presentes no histórico. Repetir a mesma solicitação após uma falha de comunicação mantém apenas uma gravação daquele lote.

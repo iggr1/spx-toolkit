@@ -1983,10 +1983,10 @@ function renderAvariasAutoState(state) {
 
   if ($('avariasAutoStatus')) {
     const base = runningAuto
-      ? 'Auto rodando agora...'
-      : enabled
-        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
-        : 'Auto desativado';
+      ? 'Exportação em andamento'
+      : enabled && lastPendingReturnsState.endpoint
+        ? 'Monitoramento ativo'
+        : 'Monitoramento inativo';
     const last = lastAvariasAutoState.lastStatus ? ` • ${lastAvariasAutoState.lastStatus}` : '';
     $('avariasAutoStatus').textContent = base + last;
   }
@@ -2078,10 +2078,10 @@ function renderAuditAutoState(state) {
 
   if ($('auditAutoStatus')) {
     const base = runningAuto
-      ? 'Auto rodando agora...'
-      : enabled
-        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
-        : 'Auto desativado';
+      ? 'Exportação em andamento'
+      : enabled && lastPendingReturnsState.endpoint
+        ? 'Monitoramento ativo'
+        : 'Monitoramento inativo';
     const last = lastAuditAutoState.lastStatus ? ` • ${lastAuditAutoState.lastStatus}` : '';
     $('auditAutoStatus').textContent = base + last;
   }
@@ -2242,10 +2242,10 @@ function renderAssignmentAutoState(state) {
 
   if ($('assignmentAutoStatus')) {
     const base = runningAuto
-      ? 'Auto rodando agora...'
-      : enabled
-        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
-        : 'Auto desativado';
+      ? 'Exportação em andamento'
+      : enabled && lastPendingReturnsState.endpoint
+        ? 'Monitoramento ativo'
+        : 'Monitoramento inativo';
     const last = lastAssignmentAutoState.lastStatus ? ` • ${lastAssignmentAutoState.lastStatus}` : '';
     $('assignmentAutoStatus').textContent = base + last;
   }
@@ -2391,10 +2391,10 @@ function renderParcelSweeperState(state) {
 
   if ($('parcelSweeperStatus')) {
     const base = runningAuto
-      ? 'Auto rodando agora...'
-      : enabled
-        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
-        : 'Auto desativado';
+      ? 'Exportação em andamento'
+      : enabled && lastPendingReturnsState.endpoint
+        ? 'Monitoramento ativo'
+        : 'Monitoramento inativo';
     const last = lastParcelSweeperState.lastStatus ? ` • ${lastParcelSweeperState.lastStatus}` : '';
     $('parcelSweeperStatus').textContent = base + last;
   }
@@ -2498,7 +2498,6 @@ resetParcelSweeperUi();
 startParcelSweeperCounter();
 
 
-const PENDING_RETURNS_INTERVAL_MS = 60 * 60 * 1000;
 let pendingReturnsTimer = null;
 let lastPendingReturnsState = null;
 let lastPendingReturnsHeaders = [];
@@ -2532,8 +2531,6 @@ function renderPendingReturnsState(state) {
   lastPendingReturnsState = state || lastPendingReturnsState || {};
   const enabled = lastPendingReturnsState.enabled !== false;
   const runningAuto = !!lastPendingReturnsState.running;
-  const nextRunAt = Number(lastPendingReturnsState.nextRunAt || 0);
-  const left = nextRunAt ? nextRunAt - Date.now() : PENDING_RETURNS_INTERVAL_MS;
 
   lastPendingReturnsHeaders = Array.isArray(lastPendingReturnsState.lastHeaders)
     ? lastPendingReturnsState.lastHeaders
@@ -2544,16 +2541,21 @@ function renderPendingReturnsState(state) {
     : lastPendingReturnsRows;
 
   if ($('pendingReturnsAutoEnabled')) $('pendingReturnsAutoEnabled').checked = enabled;
+  const endpointInput = $('pendingReturnsEndpoint');
+  if (endpointInput && !endpointInput.dataset.initialized) {
+    endpointInput.value ||= lastPendingReturnsState.endpoint || '';
+    endpointInput.dataset.initialized = 'true';
+  }
   if ($('pendingReturnsOrders')) $('pendingReturnsOrders').textContent = String(lastPendingReturnsState.lastOrders || 0);
   if ($('pendingReturnsTaskId')) $('pendingReturnsTaskId').textContent = String(lastPendingReturnsState.lastTaskId || '-');
   if ($('pendingReturnsErrors')) $('pendingReturnsErrors').textContent = String(lastPendingReturnsState.lastErrors || 0);
 
   if ($('pendingReturnsStatus')) {
     const base = runningAuto
-      ? 'Auto rodando agora...'
-      : enabled
-        ? `Auto ativo • próxima execução em ${formatAvariasCountdown(left)}`
-        : 'Auto desativado';
+      ? 'Exportação em andamento'
+      : enabled && lastPendingReturnsState.endpoint
+        ? 'Monitoramento ativo'
+        : 'Monitoramento inativo';
 
     const last = lastPendingReturnsState.lastStatus
       ? ` • ${lastPendingReturnsState.lastStatus}`
@@ -2592,12 +2594,31 @@ async function refreshPendingReturnsState() {
 function startPendingReturnsCounter() {
   if (pendingReturnsTimer) clearInterval(pendingReturnsTimer);
 
-  pendingReturnsTimer = setInterval(() => {
-    if (lastPendingReturnsState) renderPendingReturnsState(lastPendingReturnsState);
-    refreshPendingReturnsState();
-  }, 1000);
+  pendingReturnsTimer = setInterval(refreshPendingReturnsState, 1000);
 
   refreshPendingReturnsState();
+}
+
+if ($('savePendingReturnsConfig')) {
+  $('savePendingReturnsConfig').addEventListener('click', async () => {
+    const button = $('savePendingReturnsConfig');
+    button.disabled = true;
+    try {
+      const state = await runtimeMessage({
+        type: 'PENDING_RETURNS_CONFIGURE',
+        endpoint: $('pendingReturnsEndpoint').value,
+        token: $('pendingReturnsToken').value
+      });
+      $('pendingReturnsEndpoint').value = state.endpoint;
+      $('pendingReturnsToken').value = '';
+      renderPendingReturnsState(state);
+      toast('Conexão salva.');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 if ($('pendingReturnsAutoEnabled')) {
