@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.38
+- Adiciona o relatório **Removidos EHA**, com todas as páginas do dia e somente a última ocorrência de cada BR.
+- Localiza a AT anterior à remoção pelo tracking e consulta o tipo de veículo real, sem utilizar o planejado.
+- Mantém as colunas Data e hora, BR, Tipo de veículo e AT, com exportação CSV e cópia pelo painel.
+
 ## 1.5.37
 - Adiciona a automação **Relatório Parcel Sweeper** na aba Auto Tarefas.
 - A cada 1 hora consulta as 5 tarefas mais recentes da estação 5264.

@@ -682,6 +682,158 @@ function spxRunner(payload) {
       return '❌ função não mapeada';
     }
 
+    function latestEhaOccurrences(entries) {
+      const byBr = new Map();
+      for (const item of entries) {
+        const current = byBr.get(item.br);
+        if (!current || item.ts > current.ts) byBr.set(item.br, item);
+      }
+      return [...byBr.values()].sort((a, b) => b.ts - a.ts || a.br.localeCompare(b.br));
+    }
+
+    function ehaAssignmentBefore(tracking, ts) {
+      const events = [];
+      const seen = new Set();
+      function walk(list) {
+        for (const e of list || []) {
+          if (!e || typeof e !== 'object') continue;
+          const key = e.id == null ? null : String(e.id);
+          if (!key || !seen.has(key)) {
+            if (key) seen.add(key);
+            if (Number.isFinite(Number(e.timestamp))) events.push(e);
+          }
+          if (Array.isArray(e.children)) walk(e.children);
+          if (Array.isArray(e.event_children)) walk(e.event_children);
+        }
+      }
+      walk(tracking);
+      events.sort((a, b) => Number(a.timestamp) - Number(b.timestamp) || Number(a.id || 0) - Number(b.id || 0));
+      const isRemoval = e => /pacote n[aã]o coube no ve[ií]culo/i.test(String(e.message || '')) && [650, 574].includes(Number(e.status));
+      // EHA inbound and the first reason event share the same timestamp in the SPX response.
+      const removal = events.find(e => Number(e.timestamp) === ts && isRemoval(e));
+      const station = removal?.station_id;
+      const previousRemoval = events.reduce((last, e) => isRemoval(e) && Number(e.timestamp) < ts && (!station || e.station_id === station) ? Math.max(last, Number(e.timestamp)) : last, 0);
+      for (let i = events.length - 1; i >= 0; i--) {
+        const e = events[i];
+        const time = Number(e.timestamp);
+        if (time <= previousRemoval) break;
+        if (time > ts || (time === ts && (!removal || !e.id || !removal.id || Number(e.id) >= Number(removal.id)))) continue;
+        if (station && e.station_id && e.station_id !== station) continue;
+        const msg = String(e.message || '');
+        const match = msg.match(/\[(AT[0-9A-Z]+)\]/i);
+        if (match && ([49, 50].includes(Number(e.status)) || /(?:pedido (?:em processamento na|adicionado [àa]) assignment task|(?:parcel|order) (?:added to|assign(?:ed|ing) to) (?:the )?assignment task)/i.test(msg))) {
+          return match[1].toUpperCase();
+        }
+      }
+      return '';
+    }
+
+    async function reportRemovedEha() {
+      const name = 'Removidos EHA';
+      const headers = ['Data e hora', 'BR', 'Tipo de veículo', 'AT'];
+      const state = { phase: 'start', name, headers, done: 0, total: 0, batchRows: [], errors: 0 };
+      sendProgress('report', { ...state, rows: [], text: 'Consultando ocorrências EHA do dia...' });
+      state.phase = 'progress';
+    
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+      const part = key => day.find(p => p.type === key).value;
+      const start = Date.parse(`${part('year')}-${part('month')}-${part('day')}T00:00:00-03:00`) / 1000;
+      const end = start + 86399;
+      const count = 24;
+      const occurrences = new Map();
+      let page = 1;
+      let total = 0;
+      let cursor = '';
+    
+      while (true) {
+        const params = new URLSearchParams({
+          reason_id: '113', eha_inbound_time: `${start},${end}`, pageno: String(page),
+          count: String(count), start_inbound_time: String(start), end_inbound_time: String(end)
+        });
+        if (cursor) params.set('search_after', cursor);
+        const json = await getJson(`https://spx.shopee.com.br/exception-api/admin/hub/exception_handling/eo_list?${params}`);
+        const data = json?.data;
+        if (!Array.isArray(data?.eo_list) || data.total == null || !Number.isFinite(Number(data.total))) {
+          throw new Error('Resposta EHA inválida: lista ou total ausente.');
+        }
+        total = Math.max(total, Number(data.total));
+        let added = 0;
+        for (const item of data.eo_list) {
+          const br = String(item?.shipment_id || '').trim().toUpperCase();
+          const ts = Number(item?.eha_inbound_time);
+          if (!br || !Number.isFinite(ts) || ts < start || ts > end) continue;
+          const key = String(item.eo_id || `${br}:${ts}`);
+          if (!occurrences.has(key)) {
+            occurrences.set(key, { br, ts });
+            added++;
+          }
+        }
+        if (occurrences.size >= total) break;
+        if (!data.eo_list.length || !added) throw new Error(`Paginação EHA incompleta: ${occurrences.size}/${total} ocorrências.`);
+        cursor = data.is_query_es_open && data.search_after ? String(data.search_after) : '';
+        page++;
+        sendProgress('report', { ...state, rows: [], text: `EHA: ${occurrences.size}/${total} ocorrências coletadas...` });
+      }
+    
+      // Only the latest removal per shipment is reported, after all pages have been collected.
+      const entries = latestEhaOccurrences([...occurrences.values()]);
+      state.total = entries.length;
+      sendProgress('report', { ...state, rows: [], text: `${entries.length} BR(s) distintos. Consultando ATs...` });
+      const vehicleCache = new Map();
+    
+      function vehicleFor(at) {
+        if (!vehicleCache.has(at)) {
+          vehicleCache.set(at, (async () => {
+            const valid = value => value != null && typeof value !== 'object' && String(value).trim() && String(value).trim() !== '0';
+            let searchError;
+            try {
+              const json = await postJson(API.assignmentSearch(), {
+                assignment_task_id: at, pageno: 1, count: 20, search_type: 0
+              }, getSpxWriteHeaders());
+              const task = json?.data?.list?.find(item => String(item?.assignment_task_id || '').toUpperCase() === at);
+              if (valid(task?.vehicle_type)) return String(task.vehicle_type);
+            } catch (err) {
+              searchError = err;
+            }
+            // Use only the actual vehicle_type, never planned_vehicle_type.
+            try {
+              const detail = (await getJson(API.assignmentDetail(at)))?.data;
+              if (detail?.assignment_task_id && String(detail.assignment_task_id).toUpperCase() !== at) return '';
+              if (valid(detail?.vehicle_type)) return String(detail.vehicle_type);
+            } catch (err) {
+              throw searchError || err;
+            }
+            return '';
+          })());
+        }
+        return vehicleCache.get(at);
+      }
+    
+      const rows = await runPool(entries, concurrency, async ({ br, ts }) => {
+        let at = '';
+        let vehicle = '';
+        try {
+          const tracking = (await getJson(API.trackingInfo(br)))?.data?.tracking_list;
+          if (!Array.isArray(tracking)) throw new Error('Tracking indisponível.');
+          at = ehaAssignmentBefore(tracking, ts);
+          if (at) vehicle = await vehicleFor(at);
+          if (!at || !vehicle) state.errors++;
+        } catch (err) {
+          state.errors++;
+          vehicle = 'Erro na consulta';
+        }
+        const row = [formatEpoch(ts), br, vehicle || 'Não identificado', at || 'Não identificada'];
+        state.batchRows.push(row);
+        state.done++;
+        if (state.done % progressEvery === 0 || state.done === state.total) {
+          flushBatch('report', state, true, `${state.done}/${state.total} BR(s) consultados • ${state.errors} pendência(s)`);
+        }
+        return row;
+      });
+      flushBatch('report', state, true, `Concluído • ${rows.length} BR(s) • ${state.errors} pendência(s)`);
+      return { name, headers, rows, errors: state.errors };
+    }
+
     async function reportTos(tos) {
       const headers = ['TO', 'BR', 'station_name', 'third_party_sorting_code', 'status', 'receiver_name', 'ctime', 'mtime'];
       const rows = [];
@@ -1308,6 +1460,7 @@ function spxRunner(payload) {
       else if (payload.reportType === 'PARCEL') out = await reportParcel(payload.codes[0]);
       else if (payload.reportType === 'RETURNS') out = await reportReturns(payload.codes);
       else if (payload.reportType === 'CONFERENCIA') out = await reportConferencia(payload.codes);
+      else if (payload.reportType === 'REMOVIDOS_EHA') out = await reportRemovedEha();
       else throw new Error('Relatório inválido');
       return { ok: true, ...out };
     }
@@ -1583,14 +1736,16 @@ function updateReportHint() {
     TOS: ['TOs', 'Cole TOs. Gera TO, BR, station, sorting code, status, recebedor, ctime e mtime.'],
     PARCEL: ['Tarefa PS', 'Carrega as últimas tarefas Parcel PS da SPX. Escolha 1 tarefa para gerar o relatório bruto do Parcel.'],
     RETURNS: ['BR/SPX', 'Cole BRs ou SPXs. Gera DATA, TO e LH.'],
-    CONFERENCIA: ['Tarefas VT', 'Carrega as últimas tarefas de Conferência da SPX. Escolha até 2 VTs para gerar Missing & Missort.']
+    CONFERENCIA: ['Tarefas VT', 'Carrega as últimas tarefas de Conferência da SPX. Escolha até 2 VTs para gerar Missing & Missort.'],
+    REMOVIDOS_EHA: ['', 'Consulta as remoções EHA do dia (Pacote não coube no veículo). Exibe somente a última remoção de cada BR, a AT anterior e o tipo de veículo real.']
   };
 
   const usePicker = reportUsesTaskPicker(t);
   $('reportInputLabel').textContent = map[t][0];
   $('reportHint').textContent = map[t][1];
-  $('reportInputLabel').classList.toggle('hidden', usePicker);
-  $('reportInput').classList.toggle('hidden', usePicker);
+  const noInput = usePicker || t === 'REMOVIDOS_EHA';
+  $('reportInputLabel').classList.toggle('hidden', noInput);
+  $('reportInput').classList.toggle('hidden', noInput);
   $('reportTaskPicker').classList.toggle('hidden', !usePicker);
   $('reportTaskTitle').textContent = t === 'CONFERENCIA' ? 'Últimas Conferências' : 'Últimos Parcel PS';
 
@@ -1619,7 +1774,7 @@ $('runReport').addEventListener('click', async () => {
     if (type === 'RETURNS') codes = parseByRx($('reportInput').value, /^(BR[0-9A-Z]{13}|SPX[0-9A-Z]+)$/i);
   }
 
-  if (!codes.length) {
+  if (!codes.length && type !== 'REMOVIDOS_EHA') {
     toast(reportUsesTaskPicker(type) ? 'Selecione uma tarefa da lista.' : 'Entrada inválida para esse relatório.');
     return;
   }
@@ -1646,7 +1801,8 @@ $('runReport').addEventListener('click', async () => {
     lastReportRows = res.rows;
     renderTable('reportThead', 'reportTbody', lastReportHeaders, lastReportRows);
     $('reportTitle').textContent = res.name;
-    setProgress(lastReportRows.length, Math.max(lastReportRows.length, 1), true, `${lastReportRows.length} linha(s) geradas.`);
+    const pendingText = res.errors ? ` • ${res.errors} linha(s) com informação pendente` : '';
+    setProgress(lastReportRows.length, Math.max(lastReportRows.length, 1), true, `${lastReportRows.length} linha(s) geradas.${pendingText}`);
     $('reportBarFill').style.width = '100%';
     toast('Relatório gerado.');
   } catch (e) {
