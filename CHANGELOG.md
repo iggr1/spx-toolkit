@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.39
+- Reforça a consulta do tipo de veículo real no relatório Removidos EHA, com até três tentativas por AT, busca exata e fallback de detalhe.
+- Registra diagnóstico no console quando a AT não retorna vehicle_type, sem substituir pelo tipo planejado.
+
 ## 1.5.38
 - Adiciona o relatório **Removidos EHA**, com todas as páginas do dia e somente a última ocorrência de cada BR.
 - Localiza a AT anterior à remoção pelo tracking e consulta o tipo de veículo real, sem utilizar o planejado.

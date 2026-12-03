@@ -781,34 +781,58 @@ function spxRunner(payload) {
       sendProgress('report', { ...state, rows: [], text: `${entries.length} BR(s) distintos. Consultando ATs...` });
       const vehicleCache = new Map();
     
+      function actualVehicleType(task) {
+        const value = task?.vehicle_type;
+        if (value == null || typeof value === 'object') return '';
+        const type = String(value).trim();
+        return type && type !== '0' && type !== '-' && type.toLowerCase() !== 'null' ? type : '';
+      }
+
+      async function lookupVehicle(at) {
+        let lastIssue = 'AT não retornou vehicle_type';
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt) await sleep(500 * Math.pow(2, attempt - 1));
+          try {
+            // Same request format used by routeFromAssignmentTask and the existing AT search.
+            const headers = attempt === 1 ? { app: 'FMS Portal' } : getSpxWriteHeaders();
+            const json = await postJson(API.assignmentSearch(), {
+              assignment_task_id: at, pageno: 1, count: 20, search_type: 0
+            }, headers);
+            const list = json?.data?.list;
+            const task = Array.isArray(list) ? list.find(item =>
+              String(item?.assignment_task_id || '').trim().toUpperCase() === at
+            ) : null;
+            const type = actualVehicleType(task);
+            if (type) return type;
+            lastIssue = task ? 'vehicle_type vazio na busca' : 'AT não encontrada na busca';
+          } catch (err) {
+            lastIssue = 'Falha na busca de AT: ' + String(err?.message || err).slice(0, 120);
+          }
+        }
+        try {
+          const detail = (await getJson(API.assignmentDetail(at)))?.data;
+          const candidates = [detail, detail?.assignment_task, detail?.assignment_task_info, detail?.task_info];
+          for (const candidate of candidates) {
+            const id = String(candidate?.assignment_task_id || '').trim().toUpperCase();
+            if (id && id !== at) continue;
+            const type = actualVehicleType(candidate);
+            if (type) return type;
+          }
+        } catch (err) {
+          lastIssue += ' / Falha no detalhe da AT: ' + String(err?.message || err).slice(0, 120);
+        }
+        // Do not expose full API response, shipment or driver details.
+        console.warn('[Toolkit][Removidos EHA]', at, lastIssue);
+        return '';
+      }
+
       function vehicleFor(at) {
         if (!vehicleCache.has(at)) {
-          vehicleCache.set(at, (async () => {
-            const valid = value => value != null && typeof value !== 'object' && String(value).trim() && String(value).trim() !== '0';
-            let searchError;
-            try {
-              const json = await postJson(API.assignmentSearch(), {
-                assignment_task_id: at, pageno: 1, count: 20, search_type: 0
-              }, getSpxWriteHeaders());
-              const task = json?.data?.list?.find(item => String(item?.assignment_task_id || '').toUpperCase() === at);
-              if (valid(task?.vehicle_type)) return String(task.vehicle_type);
-            } catch (err) {
-              searchError = err;
-            }
-            // Use only the actual vehicle_type, never planned_vehicle_type.
-            try {
-              const detail = (await getJson(API.assignmentDetail(at)))?.data;
-              if (detail?.assignment_task_id && String(detail.assignment_task_id).toUpperCase() !== at) return '';
-              if (valid(detail?.vehicle_type)) return String(detail.vehicle_type);
-            } catch (err) {
-              throw searchError || err;
-            }
-            return '';
-          })());
+          vehicleCache.set(at, lookupVehicle(at));
         }
         return vehicleCache.get(at);
       }
-    
+
       const rows = await runPool(entries, concurrency, async ({ br, ts }) => {
         let at = '';
         let vehicle = '';
