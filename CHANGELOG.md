@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.40
+- Alinha a consulta de ATs do relatório Removidos EHA ao POST do portal FMS, com referência à origem SPX e cabeçalhos de sessão obtidos dinamicamente em cada tentativa.
+
 ## 1.5.39
 - Reforça a consulta do tipo de veículo real no relatório Removidos EHA, com até três tentativas por AT, busca exata e fallback de detalhe.
 - Registra diagnóstico no console quando a AT não retorna vehicle_type, sem substituir pelo tipo planejado.

@@ -793,11 +793,20 @@ function spxRunner(payload) {
         for (let attempt = 0; attempt < 3; attempt++) {
           if (attempt) await sleep(500 * Math.pow(2, attempt - 1));
           try {
-            // Same request format used by routeFromAssignmentTask and the existing AT search.
-            const headers = attempt === 1 ? { app: 'FMS Portal' } : getSpxWriteHeaders();
-            const json = await postJson(API.assignmentSearch(), {
-              assignment_task_id: at, pageno: 1, count: 20, search_type: 0
-            }, headers);
+            // Match the FMS portal's POST /assignment_task/search/v2.
+            // Cookies are sent by the browser; session headers are read fresh on each attempt.
+            const json = await getJson(API.assignmentSearch(), {
+              method: 'POST',
+              credentials: 'include',
+              referrer: 'https://spx.shopee.com.br/',
+              headers: getSpxWriteHeaders(),
+              body: JSON.stringify({
+                assignment_task_id: at,
+                pageno: 1,
+                count: 20,
+                search_type: 0
+              })
+            });
             const list = json?.data?.list;
             const task = Array.isArray(list) ? list.find(item =>
               String(item?.assignment_task_id || '').trim().toUpperCase() === at
